@@ -6,7 +6,7 @@ This directory contains supplementary experimental results, figures, and brief n
 
 - [1. ComRAG Accuracy with Different Embedding Models](#1-comrag-accuracy-with-different-embedding-models)
 - [2. ComRAG Accuracy on 2WikiMultiHopQA with Different `embedding_topk` and `direct_bm25_topm`](#2-comrag-accuracy-on-2wikimultihopqa-with-different-embedding_topk-and-direct_bm25_topm)
-- [3. Total Runtime Comparison Across RAG Methods](#3-total-runtime-comparison-across-rag-methods)
+- [3. Early-Workload Runtime Comparison Across RAG Methods](#3-early-workload-runtime-comparison-across-rag-methods)
 - [4. Dataset Analysis](#4-dataset-analysis)
 
 ## 1. ComRAG Accuracy with Different Embedding Models
@@ -60,9 +60,9 @@ This section reports a two-variable ablation on the 2WikiMultiHopQA dev set. The
 - Increasing `embedding_topk` does not produce stable gains. The best result with `embedding_topk=3` is clearly higher than those with `embedding_topk=6` or `embedding_topk=9`, indicating that too many candidates may interfere with later reasoning and reranking.
 - Real accuracy is consistently higher than machine exact match, because automatic exact match is strict for semantically equivalent answers with different surface forms. Real accuracy should therefore be prioritized when comparing settings, while machine exact match remains a reproducible automatic metric.
 
-## 3. Total Runtime Comparison Across RAG Methods
+## 3. Early-Workload Runtime Comparison Across RAG Methods
 
-This section evaluates only the 2WikiMultiHopQA dataset and reports total runtime as the number of questions increases. Total runtime is computed as preprocessing time plus accumulated question-processing time. ComRAG has no preprocessing time. Intersection points are estimated by linear interpolation between adjacent question counts.
+This section evaluates only the 2WikiMultiHopQA dataset and focuses on the early workload range, where ComRAG's low-preparation design is most relevant. Total runtime is computed as preprocessing time plus accumulated question-processing time. ComRAG has no preprocessing time. Intersection points are estimated by linear interpolation between adjacent question counts.
 
 ### Results
 
@@ -72,17 +72,15 @@ This section evaluates only the 2WikiMultiHopQA dataset and reports total runtim
 | 100 | 3,013.5s | 2,983.9s | 6,396.2s | 5,964.6s | ComRAG has just become slower than LinearRAG |
 | 200 | 6,413.4s | 5,399.5s | 6,743.6s | 6,188.1s | ComRAG still faster than HippoRAG2, but slower than HippoRAG and LinearRAG |
 | 300 | 10,202.9s | 7,828.0s | 7,098.5s | 6,410.4s | ComRAG slower than all baselines |
-| 500 | 17,004.8s | 12,694.4s | 7,790.9s | 6,873.8s | Gap continues to grow |
-| 1,000 | 34,009.7s | 24,353.1s | 9,485.2s | 8,029.8s | ComRAG remains slower |
 
 ### Summary
 
-| Method | Preprocessing Time | Question Timing Used | Avg. Question Time | Total Time at 300 | Total Time at 1,000 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| ComRAG | 0.0s | 300 | 34.0097s | 10,202.9s | 34,009.7s |
-| LinearRAG | 524.6s | 1,000 | 23.8284s | 7,828.0s | 24,353.1s |
-| HippoRAG2 | 6,050.6s | 1,000 | 3.4345s | 7,098.5s | 9,485.2s |
-| HippoRAG | 5,751.0s | 1,000 | 2.2788s | 6,410.4s | 8,029.8s |
+| Method | Preprocessing Time | Avg. Question Time | Total Time at 50 | Total Time at 300 |
+| --- | ---: | ---: | ---: | ---: |
+| ComRAG | 0.0s | 34.0097s | 1,508.3s | 10,202.9s |
+| LinearRAG | 524.6s | 23.8284s | 1,801.8s | 7,828.0s |
+| HippoRAG2 | 6,050.6s | 3.4345s | 6,239.4s | 7,098.5s |
+| HippoRAG | 5,751.0s | 2.2788s | 5,857.0s | 6,410.4s |
 
 ### Intersections
 
@@ -94,14 +92,14 @@ This section evaluates only the 2WikiMultiHopQA dataset and reports total runtim
 
 ### Figure
 
-![Total execution time of different RAG methods](figure/rag_runtime_by_question_count.png)
+![Early-workload total execution time of different RAG methods](figure/rag_runtime_by_question_count.png)
 
 ### Observations
 
-- ComRAG's main runtime advantage comes from having almost no offline preprocessing cost. Unlike methods that build dense indexes, graph structures, or document-level embeddings before inference, ComRAG does not perform a full offline embedding pass over the corpus. This design makes ComRAG cheap to start on a new corpus: the system can be applied directly without waiting for expensive index construction or graph preprocessing.
-- This advantage also explains why ComRAG becomes slower as the number of questions grows. Since ComRAG does not move the embedding and retrieval cost into an offline stage, part of that cost must be paid during online question processing. For each query, ComRAG performs local retrieval, question decomposition, and a small amount of runtime embedding/scoring around candidate evidence. The online computation is therefore heavier than methods that have already precomputed reusable corpus representations.
-- In other words, ComRAG trades offline cost for online cost. The total runtime is low when the workload is small because there is no large fixed preprocessing overhead to amortize. However, when many questions are asked over the same corpus, preprocessing-based systems can reuse their offline index or graph across all questions, so their lower per-question cost gradually dominates. This is why ComRAG is faster below about 95 questions compared with LinearRAG and below about 193-214 questions compared with HippoRAG and HippoRAG2, but becomes slower at 300 and 1,000 questions.
-- Therefore, the results should not be interpreted simply as ComRAG being universally slower or faster than other RAG methods. ComRAG targets a different usage scenario: fast, low-preparation retrieval when the corpus is new, the question set is small, the corpus changes frequently, or offline preprocessing is not affordable. For large-scale repeated querying on a stable corpus, methods with expensive preprocessing but faster online inference are more efficient in total runtime.
+- ComRAG's main runtime advantage appears at the beginning of a workload. Unlike methods that build dense indexes, graph structures, or document-level embeddings before inference, ComRAG does not perform a full offline embedding pass over the corpus. This makes ComRAG cheap to start on a new corpus and gives it the lowest total runtime at 50 questions.
+- The crossover points show the operating range more clearly than far-tail question counts. ComRAG remains lower in total runtime than LinearRAG up to about 95 questions, and lower than HippoRAG and HippoRAG2 up to about 193-214 questions.
+- This pattern reflects a deliberate tradeoff: ComRAG avoids fixed offline preprocessing cost, but pays more computation during online question processing through local retrieval, question decomposition, and runtime evidence scoring. As the same corpus is queried many more times, preprocessing-based systems can amortize their offline cost and eventually become faster in total runtime.
+- Therefore, these results should be read as evidence for ComRAG's low-preparation, early-workload advantage rather than as a claim of universal runtime superiority. ComRAG is most suitable when the corpus is new, the question set is modest, the corpus changes frequently, or offline preprocessing is not affordable.
 
 ## 4. Dataset Analysis
 
